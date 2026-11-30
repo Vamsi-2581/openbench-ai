@@ -78,7 +78,7 @@ Evaluates whether the model response matches a regular expression pattern specif
 - Reads the regex pattern from `item.metadata["answer_pattern"]`.
 - By default uses `re.search` to check whether the pattern matches anywhere in the response; set `fullmatch=True` to require `re.fullmatch`.
 - Scores `1.0` (`passed=True`) if the pattern matches, and `0.0` (`passed=False`) otherwise.
-- Compiled patterns are cached and reused; invalid regex patterns raise a `ValueError` naming the item ID.
+- Compiled patterns are cached and reused; invalid regex patterns raise a `MetricError` naming the item ID.
 - If `metadata.answer_pattern` is absent or empty, `regex_match` falls back to `exact_match` and records `"fallback": "exact_match"` in the result `details`.
 - Matching runs on the raw response text (without text normalization) when a regex pattern is provided.
 
