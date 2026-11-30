@@ -11,11 +11,11 @@ from openbench.cli import main
 from openbench.dataset import DatasetRecord
 from openbench.exceptions import MetricError
 from openbench.metrics import (
+    METRIC_REGISTRY,
     AccuracyMetric,
     BaseMetric,
     ExactMatchMetric,
     KeywordCoverageMetric,
-    METRIC_REGISTRY,
     MetricResult,
     NormalizationConfig,
     RegexMatchMetric,
@@ -210,13 +210,13 @@ def test_regex_match_fallback_to_exact_match() -> None:
 def test_regex_match_invalid_pattern_raises() -> None:
     metric = RegexMatchMetric()
     record = _make_record("42", answer_pattern="[unclosed")
-    with pytest.raises(ValueError, match=record.id):
+    with pytest.raises(MetricError, match=record.id):
         metric.compute_item(record, "42")
 
 
 def test_regex_match_registry_lookup() -> None:
     assert "regex_match" in METRIC_REGISTRY
-    assert "regex_match" in list_registered_metrics()
+    assert "regex_match" in [m.name for m in list_registered_metrics()]
     assert isinstance(create_metric("regex_match"), RegexMatchMetric)
 
 
