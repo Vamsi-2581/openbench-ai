@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from openbench.dataset import DatasetRecord
+from openbench.exceptions import MetricError
 from openbench.metrics.base import BaseMetric, MetricResult
 from openbench.metrics.normalization import NormalizationConfig, normalize_text
 
@@ -30,7 +31,7 @@ class RegexMatchMetric(BaseMetric):
             try:
                 compiled = re.compile(pattern)
             except re.error as exc:
-                raise ValueError(
+                raise MetricError(
                     f"Invalid answer_pattern regex for item {item_id!r}: {exc}"
                 ) from exc
             self._compiled_cache[pattern] = compiled
