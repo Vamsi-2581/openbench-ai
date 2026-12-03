@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import random
@@ -168,6 +169,59 @@ def test_rank_without_output_prints_markdown(tmp_path, capsys):
     files = _three_files(tmp_path)
     assert main(_rank_args(files)) == 0
     assert capsys.readouterr().out.startswith("# OpenBench AI model ranking")
+
+
+@pytest.fixture
+def analyze_args(tmp_path):
+    a, b, _ = _three_files(tmp_path)
+    return ["analyze", "--results", str(a), str(b), "--metrics", "exact_match",
+            "--resamples", "300", "--permutations", "999"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected", "prefix"),
+    [
+        ("report.html", "html", "<!doctype html>"),
+        ("report.HTM", "html", "<!doctype html>"),
+        ("report.md", "markdown", "# OpenBench AI paired comparison"),
+        ("report.markdown", "markdown", "# OpenBench AI paired comparison"),
+        ("report.csv", "csv", "comparison_id,metric,"),
+        ("report.json", "json", "{"),
+        ("report.txt", "json", "{"),
+        ("report", "json", "{"),
+    ],
+)
+def test_analyze_format_follows_output_extension(
+    tmp_path, capsys, analyze_args, name, expected, prefix
+):
+    output = tmp_path / name
+    assert main([*analyze_args, "--output", str(output)]) == 0
+    assert capsys.readouterr().out == (
+        f"Analysis (paired_comparison, {expected}) written to: {output}\n"
+    )
+    text = output.read_text(encoding="utf-8")
+    assert text.startswith(prefix)
+
+    reference = tmp_path / "explicit.out"
+    assert main([*analyze_args, "--format", expected, "--output", str(reference)]) == 0
+    assert _without_timestamp(text) == _without_timestamp(reference.read_text(encoding="utf-8"))
+
+
+def test_analyze_explicit_format_wins_over_extension(tmp_path, capsys, analyze_args):
+    output = tmp_path / "report.html"
+    assert main([*analyze_args, "--format", "markdown", "--output", str(output)]) == 0
+    assert capsys.readouterr().out == (
+        f"Analysis (paired_comparison, markdown) written to: {output}\n"
+    )
+    assert output.read_text(encoding="utf-8").startswith("# OpenBench AI paired comparison")
+
+
+def test_analyze_without_output_prints_json(capsys, analyze_args):
+    assert main(analyze_args) == 0
+    default = capsys.readouterr().out
+    assert json.loads(default)["analysis"] == "paired_comparison"
+    assert main([*analyze_args, "--format", "json"]) == 0
+    assert _without_timestamp(default) == _without_timestamp(capsys.readouterr().out)
 
 
 def test_rank_refuses_incompatible_inputs_without_exploratory(tmp_path, capsys):
@@ -393,6 +447,70 @@ def test_cli_preferences_compare_metric(tmp_path, capsys):
     assert "Agreement of `metric:exact_match`" in capsys.readouterr().out
 
 
+@pytest.fixture
+def preference_analysis_args(tmp_path, capsys):
+    _, _, out, key = _prefs_setup(tmp_path, capsys)
+    annotations = tmp_path / "annotations.jsonl"
+    rows = [
+        {"annotation_id": f"a-{i}", "task_id": task["task_id"],
+         "annotator_id": "rater", "outcome": "response_1"}
+        for i, task in enumerate(key["tasks"])
+    ]
+    annotations.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return [
+        "preferences", "analyze", "--key", str(out / "tasks.key.json"),
+        "--annotations", str(annotations), "--resamples", "200",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected", "prefix"),
+    [
+        ("prefs.md", "markdown", "# OpenBench AI human preference analysis"),
+        ("prefs.markdown", "markdown", "# OpenBench AI human preference analysis"),
+        ("prefs.csv", "csv", "model_a,model_b,breakdown,"),
+        ("prefs.CSV", "csv", "model_a,model_b,breakdown,"),
+        ("prefs.json", "json", "{"),
+        ("prefs.txt", "json", "{"),
+        ("report", "json", "{"),
+        ("prefs.html", "json", "{"),
+    ],
+)
+def test_preferences_output_infers_format(
+    tmp_path, capsys, preference_analysis_args, filename, expected, prefix
+):
+    output = tmp_path / filename
+    assert main([*preference_analysis_args, "--output", str(output)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"Preference analysis ({expected}) written to: {output}\n"
+    assert captured.err == ""
+    text = output.read_text(encoding="utf-8")
+    assert text.startswith(prefix)
+
+    explicit = tmp_path / "explicit.out"
+    assert main([
+        *preference_analysis_args, "--format", expected, "--output", str(explicit),
+    ]) == 0
+    assert _without_timestamp(text) == _without_timestamp(explicit.read_text(encoding="utf-8"))
+
+
+def test_preferences_explicit_format_overrides_extension(
+    tmp_path, capsys, preference_analysis_args
+):
+    output = tmp_path / "prefs.md"
+    assert main([*preference_analysis_args, "--format", "csv", "--output", str(output)]) == 0
+    assert capsys.readouterr().out == f"Preference analysis (csv) written to: {output}\n"
+    assert output.read_text(encoding="utf-8").startswith("model_a,model_b,breakdown,")
+
+
+def test_preferences_stdout_defaults_to_json(capsys, preference_analysis_args):
+    assert main(preference_analysis_args) == 0
+    default = capsys.readouterr().out
+    assert json.loads(default)["analysis"] == "preference_analysis"
+    assert main([*preference_analysis_args, "--format", "json"]) == 0
+    assert _without_timestamp(default) == _without_timestamp(capsys.readouterr().out)
+
+
 # ---------------------------------------------------------------------------------------------
 # LLM judge (#19)
 # ---------------------------------------------------------------------------------------------
@@ -450,6 +568,42 @@ def test_judge_self_preference_and_unparsed():
     codes = {w["code"] for w in out["warnings"]}
     assert {"self_preference_risk", "unparsed_verdicts"} <= codes
     assert out["win_rate_a"] is None
+
+
+@pytest.mark.parametrize(
+    ("filename", "format_args", "expected"),
+    [
+        ("judge.json", [], "json"),
+        ("judge.csv", [], "csv"),
+        ("judge.csv", ["--format", "json"], "json"),
+        ("judge.txt", [], "markdown"),
+        (None, [], "markdown"),
+    ],
+)
+def test_cli_judge_output_format(tmp_path, capsys, monkeypatch, filename, format_args, expected):
+    dataset = write_dataset(tmp_path / "dataset.jsonl", 1)
+    a = evaluate(dataset, correct_answers(1), "model-a", tmp_path / "a.json")
+    b = evaluate(dataset, correct_answers(1, wrong=(1,)), "model-b", tmp_path / "b.json")
+    adapter = LocalCallableAdapter("offline", lambda prompt: "tie")
+    monkeypatch.setattr("openbench.cli.create_provider", lambda *args, **kwargs: adapter)
+    args = [
+        "judge", "--results", str(a), str(b), "--judge-provider", "local_callable",
+        "--judge-model", "offline", "--no-cache", "--resamples", "200", *format_args,
+    ]
+    if filename is None:
+        assert main(args) == 0
+        text = capsys.readouterr().out
+    else:
+        output = tmp_path / filename
+        assert main([*args, "--output", str(output)]) == 0
+        assert capsys.readouterr().out == f"Judge report ({expected}) written to: {output}\n"
+        text = output.read_text(encoding="utf-8")
+    if expected == "json":
+        assert json.loads(text)["tasks"][0]["verdict"] == "tie"
+    elif expected == "csv":
+        assert next(csv.DictReader(text.splitlines()))["verdict"] == "tie"
+    else:
+        assert text.startswith("# OpenBench AI LLM-judge report\n")
 
 
 class _JudgeServer(BaseHTTPRequestHandler):

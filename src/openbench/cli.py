@@ -113,8 +113,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="v0.4.0: also run the read-only dataset quality audit (exit 1 only for error findings).",
     )
-    val_parser.add_argument("--output", type=str, default=None, help="v0.4.0: write the audit report to this file.")
-    val_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="json", help="v0.4.0: audit report format.")
+    val_parser.add_argument(
+        "--output", type=str, default=None,
+        help="v0.4.0: with --quality-checks, write the audit report to this file.",
+    )
+    val_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="v0.4.0: with --quality-checks, override the format inferred from --output "
+             "(.md or .markdown for Markdown, .csv for CSV, otherwise JSON).",
+    )
     val_parser.add_argument("--near-duplicate-threshold", type=float, default=0.85, help="v0.4.0: DQ003 Jaccard threshold.")
     val_parser.add_argument("--metrics", nargs="+", default=None, help="v0.4.0: metric names to check (DQ008).")
     val_parser.add_argument(
@@ -266,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     stats_ds_parser.add_argument("dataset_path", type=str)
     stats_ds_parser.add_argument("--category", type=str, default=None)
     stats_ds_parser.add_argument("--difficulty", type=str, default=None)
-    stats_ds_parser.add_argument("--format", choices=["text", "json"], default="text")
+    stats_ds_parser.add_argument("--format", choices=["text", "json", "markdown"], default="text")
 
     # 7. history (v0.2.0 preserved)
     history_parser = subparsers.add_parser(
@@ -284,6 +291,15 @@ def build_parser() -> argparse.ArgumentParser:
     hist_show_parser.add_argument("evaluation_id", type=str)
     hist_show_parser.add_argument("--store", type=str, default=None)
     hist_show_parser.add_argument("--format", choices=["text", "json"], default="text")
+
+    hist_compare_parser = history_subparsers.add_parser(
+        "compare",
+        help="Show score changes between two recorded evaluations.",
+    )
+    hist_compare_parser.add_argument("baseline_id", type=str)
+    hist_compare_parser.add_argument("latest_id", type=str)
+    hist_compare_parser.add_argument("--store", type=str, default=None)
+    hist_compare_parser.add_argument("--format", choices=["text", "json", "markdown"], default="text")
 
     # 8. export (v0.2.0 preserved)
     export_parser = subparsers.add_parser(
@@ -442,6 +458,8 @@ def build_parser() -> argparse.ArgumentParser:
     runs_list_p.add_argument("--experiments-dir", type=str, default=None)
     runs_list_p.add_argument("--status", type=str, default=None)
     runs_list_p.add_argument("--provider", type=str, default=None)
+    runs_list_p.add_argument("--model", type=str, default=None)
+    runs_list_p.add_argument("--dataset", type=str, default=None)
     runs_list_p.add_argument("--format", choices=["text", "json", "csv", "markdown"], default="text")
     runs_list_p.add_argument(
         "--group", type=str, default=None, help="v0.4.0: list only the runs of this repeat group."
@@ -467,7 +485,12 @@ def build_parser() -> argparse.ArgumentParser:
     runs_verify_p.add_argument(
         "--quality-checks", action="store_true", help="v0.4.0: also run the experiment quality audit (EQ checks)."
     )
-    runs_verify_p.add_argument("--audit-output", type=str, default=None, help="v0.4.0: write the audit report (JSON) here.")
+    runs_verify_p.add_argument(
+        "--audit-output",
+        type=str,
+        default=None,
+        help="v0.4.0: with --quality-checks, write the audit report here (.md, .csv, or .json).",
+    )
 
     runs_resume_p = runs_subparsers.add_parser(
         "resume",
@@ -484,7 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
     runs_compare_p.add_argument("run_ids", nargs="+", help="Two or more experiment run IDs.")
     runs_compare_p.add_argument("--experiments-dir", type=str, default=None)
     runs_compare_p.add_argument("--output", type=str, default=None)
-    runs_compare_p.add_argument("--format", choices=["text", "json", "markdown"], default="text")
+    runs_compare_p.add_argument("--format", choices=["text", "json", "markdown", "csv"], default="text")
 
     # v0.5.0: rank, plan, judge
     rank_parser = subparsers.add_parser(
@@ -572,7 +595,10 @@ def build_parser() -> argparse.ArgumentParser:
     judge_parser.add_argument("--seed", type=int, default=0)
     judge_parser.add_argument("--resamples", type=int, default=10_000)
     judge_parser.add_argument("--output", type=str, default=None)
-    judge_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="markdown")
+    judge_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="Judge report format. Defaults to Markdown unless --output ends in .json or .csv.",
+    )
 
     # v0.5.0: benchmarks and reports
     imp_parser = subparsers.add_parser(
@@ -612,7 +638,10 @@ def build_parser() -> argparse.ArgumentParser:
     cont_parser.add_argument("--threshold", type=float, default=0.5)
     cont_parser.add_argument("--min-words", type=int, default=8)
     cont_parser.add_argument("--output", type=str, default=None)
-    cont_parser.add_argument("--format", choices=["json", "markdown", "csv"], default="markdown")
+    cont_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="Audit report format. Defaults to Markdown unless --output ends in .json or .csv.",
+    )
 
     card_parser = subparsers.add_parser(
         "dataset-card",
@@ -677,25 +706,44 @@ def build_parser() -> argparse.ArgumentParser:
 
     cache_prune_p = cache_subparsers.add_parser(
         "prune",
-        help="Remove cached responses older than a number of days.",
+        help="Remove cached responses matching an age, provider, and/or model filter.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_examples(
             "openbench cache prune --older-than 30 --dry-run",
-            "openbench cache prune --older-than 30 --cache-dir .openbench_cache",
+            "openbench cache prune --model gpt-4o --dry-run",
+            "openbench cache prune --provider openai --older-than 30 --cache-dir .openbench_cache",
         ),
     )
     cache_prune_p.add_argument(
         "--older-than",
         type=_positive_int,
-        required=True,
+        default=None,
         metavar="DAYS",
         help="Remove entries cached more than DAYS days ago (a positive integer).",
+    )
+    cache_prune_p.add_argument(
+        "--provider",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Remove entries belonging to provider NAME.",
+    )
+    cache_prune_p.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        metavar="NAME",
+        help="Remove entries belonging to model NAME.",
     )
     cache_prune_p.add_argument("--dry-run", action="store_true", help="Only report what would be removed.")
     cache_prune_p.add_argument("--cache-dir", type=str, default=None)
 
-    cache_stats_p = cache_subparsers.add_parser("stats", help="Show cache entry count and location.")
+    cache_stats_p = cache_subparsers.add_parser(
+        "stats",
+        help="Show what is in the cache: entries per provider and model, and how old they are.",
+    )
     cache_stats_p.add_argument("--cache-dir", type=str, default=None)
+    cache_stats_p.add_argument("--format", choices=["json", "text"], default="json", help="Output format (default: json).")
 
     # 13. analyze (v0.4.0 new: paired comparison / repeated-run variability of stored results)
     ana_parser = subparsers.add_parser(
@@ -737,8 +785,11 @@ def build_parser() -> argparse.ArgumentParser:
     ana_parser.add_argument("--exploratory", action="store_true", help="Descriptive-only comparison of incompatible inputs.")
     ana_parser.add_argument("--exploratory-reason", type=str, default=None)
     ana_parser.add_argument("--output", type=str, default=None)
-    ana_parser.add_argument("--format", choices=["json", "markdown", "csv", "html"], default="json",
-                            help="Report format; v0.5.0 adds 'html' (one self-contained file).")
+    ana_parser.add_argument(
+        "--format", choices=["json", "markdown", "csv", "html"], default=None,
+        help="Report format. If omitted, infer it from --output (.html, .htm, .md, .markdown, "
+        ".csv, or .json). Other extensions and stdout default to JSON.",
+    )
 
     # 14. preferences (v0.4.0 new: create, validate, analyze)
     pref_parser = subparsers.add_parser(
@@ -794,7 +845,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="v0.5.0: evaluation files for models A and B when the key was built from --results.",
     )
     pa.add_argument("--output", type=str, default=None)
-    pa.add_argument("--format", choices=["json", "markdown", "csv"], default="json")
+    pa.add_argument(
+        "--format", choices=["json", "markdown", "csv"], default=None,
+        help="Report format. If omitted, infer it from --output (.md, .markdown, .csv, or .json). "
+        "Stdout and filenames without a recognized extension default to JSON.",
+    )
 
     return parser
 
@@ -919,10 +974,13 @@ def _handle_dataset_audit(args: argparse.Namespace) -> int:
         print(f"Dataset does not load: {exc}", file=sys.stderr)
     _print_audit_summary(payload, args.dataset_path)
     if args.output:
+        output_format = args.format or _format_from_output_extension(
+            args.output, ("json", "markdown", "csv"), default="json",
+        )
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, args.format), encoding="utf-8")
-        print(f"Audit report written to: {out}")
+        out.write_text(render_audit(payload, output_format), encoding="utf-8")
+        print(f"Audit report ({output_format}) written to: {out}")
     return report.exit_code
 
 
@@ -1157,6 +1215,38 @@ def _handle_inspect_dataset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_dataset_stats_markdown(stats: dict[str, Any]) -> None:
+    from openbench.reporting_v040 import report_doc_markdown
+
+    print(f"# Dataset Statistics: {escape_markdown_cell(stats['name'])} "
+          f"(v{escape_markdown_cell(stats['version'])})")
+    print()
+    print(f"- Files Count: {stats['files_count']}")
+    print(f"- Total Records: {stats['total_records']}")
+    print(f"- SHA-256 Checksum: {escape_markdown_cell(stats['checksum'])}")
+    print()
+    for title, singular, key in (("Categories", "Category", "categories"),
+                                 ("Difficulties", "Difficulty", "difficulties"),
+                                 ("Languages", "Language", "languages")):
+        print(f"## {title}")
+        print()
+        print(f"| {singular} | Records |")
+        print("| --- | --- |")
+        for name, count in sorted(stats[key].items()):
+            print(f"| {escape_markdown_cell(name)} | {count} |")
+        print()
+    print("## Lengths (characters)")
+    print()
+    print("| Field | Min | Max | Avg |")
+    print("| --- | --- | --- | --- |")
+    prompt = stats["prompt_char_length"]
+    answer = stats["expected_answer_char_length"]
+    print(f"| Prompt | {prompt['min']} | {prompt['max']} | {prompt['avg']} |")
+    print(f"| Answer | {answer['min']} | {answer['max']} | {answer['avg']} |")
+    print()
+    print(report_doc_markdown())
+
+
 def _handle_dataset_stats(args: argparse.Namespace) -> int:
     stats = DatasetCatalog.compute_stats(
         args.dataset_path,
@@ -1165,6 +1255,9 @@ def _handle_dataset_stats(args: argparse.Namespace) -> int:
     )
     if args.format == "json":
         print(json.dumps(stats, indent=2))
+        return 0
+    if args.format == "markdown":
+        _print_dataset_stats_markdown(stats)
         return 0
 
     print(f"Dataset Statistics: {stats['name']} (v{stats['version']})")
@@ -1204,9 +1297,84 @@ def _print_history_export(entries: list[Any], *, output_format: str) -> None:
         print("| " + " | ".join(escape_markdown_cell(cell) for cell in row) + " |")
 
 
+_HISTORY_COMPARE_NOTE = (
+    "This is a descriptive difference between two recorded results, not a significance test. "
+    "Use `openbench analyze` for a paired comparison."
+)
+
+
+def _print_history_compare(baseline: Any, latest: Any, *, output_format: str) -> None:
+    shared = [m for m in baseline.result_summary if m in latest.result_summary]
+    rows = [
+        (
+            m,
+            baseline.result_summary[m],
+            latest.result_summary[m],
+            round(latest.result_summary[m] - baseline.result_summary[m], 6),
+        )
+        for m in shared
+    ]
+    only_baseline = {m: v for m, v in baseline.result_summary.items() if m not in latest.result_summary}
+    only_latest = {m: v for m, v in latest.result_summary.items() if m not in baseline.result_summary}
+
+    if output_format == "json":
+        payload = {
+            "baseline": baseline.to_dict(),
+            "latest": latest.to_dict(),
+            "metrics": [
+                {"metric": m, "baseline": b, "latest": n, "change": c} for m, b, n, c in rows
+            ],
+            "only_in_baseline": only_baseline,
+            "only_in_latest": only_latest,
+            "note": _HISTORY_COMPARE_NOTE,
+        }
+        print(json.dumps(payload, indent=2))
+        return
+
+    if output_format == "markdown":
+        print(f"# History comparison: {escape_markdown_cell(baseline.evaluation_id)} to "
+              f"{escape_markdown_cell(latest.evaluation_id)}")
+        print()
+        print(f"- Baseline: {escape_markdown_cell(baseline.evaluation_id)} "
+              f"({escape_markdown_cell(baseline.model_name)}, dataset {escape_markdown_cell(baseline.dataset_name)})")
+        print(f"- Latest: {escape_markdown_cell(latest.evaluation_id)} "
+              f"({escape_markdown_cell(latest.model_name)}, dataset {escape_markdown_cell(latest.dataset_name)})")
+        print()
+        print("| Metric | Baseline | Latest | Change |")
+        print("| --- | --- | --- | --- |")
+        for m, b, n, c in rows:
+            print(f"| {escape_markdown_cell(m)} | {b:.4f} | {n:.4f} | {c:+.4f} |")
+        if only_baseline:
+            print()
+            print("Only in the baseline (no change shown): "
+                  + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_baseline.items()))
+        if only_latest:
+            print()
+            print("Only in the latest (no change shown): "
+                  + ", ".join(f"{escape_markdown_cell(m)} = {v:.4f}" for m, v in only_latest.items()))
+        print()
+        print(f"_{_HISTORY_COMPARE_NOTE}_")
+        return
+
+    print(f"History comparison: {baseline.evaluation_id} -> {latest.evaluation_id}")
+    print(f"  Baseline : {baseline.evaluation_id} | {baseline.model_name} | dataset={baseline.dataset_name}")
+    print(f"  Latest   : {latest.evaluation_id} | {latest.model_name} | dataset={latest.dataset_name}")
+    if rows:
+        print("  Metrics  :")
+        for m, b, n, c in rows:
+            print(f"    {m}: baseline={b:.4f} latest={n:.4f} change={c:+.4f}")
+    else:
+        print("  Metrics  : none in common")
+    if only_baseline:
+        print("  Only in baseline: " + ", ".join(f"{m}={v:.4f}" for m, v in only_baseline.items()))
+    if only_latest:
+        print("  Only in latest  : " + ", ".join(f"{m}={v:.4f}" for m, v in only_latest.items()))
+    print(f"  Note: {_HISTORY_COMPARE_NOTE}")
+
+
 def _handle_history(args: argparse.Namespace) -> int:
     if not args.history_action:
-        print("Error: Specify a history action ('list' or 'show').", file=sys.stderr)
+        print("Error: Specify a history action ('list', 'show' or 'compare').", file=sys.stderr)
         return 2
 
     store = ResultHistoryStore(args.store)
@@ -1248,6 +1416,16 @@ def _handle_history(args: argparse.Namespace) -> int:
         print(f"  Scores        : {entry.result_summary}")
         if entry.report_path:
             print(f"  Report Path   : {entry.report_path}")
+        return 0
+
+    if args.history_action == "compare":
+        try:
+            baseline = store.get_entry(args.baseline_id)
+            latest = store.get_entry(args.latest_id)
+        except KeyError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        _print_history_compare(baseline, latest, output_format=args.format)
         return 0
 
     return 2
@@ -1581,7 +1759,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
 
     if args.runs_action == "list":
         runs = manager.list_runs(
-            status=args.status, provider=args.provider, repeat_group_id=getattr(args, "group", None)
+            status=args.status, provider=args.provider, model=getattr(args, "model", None),
+            repeat_group_id=getattr(args, "group", None), dataset=getattr(args, "dataset", None),
         )
         if args.format == "json":
             print(json.dumps([r.to_dict() for r in runs], indent=2))
@@ -1637,6 +1816,11 @@ def _handle_runs(args: argparse.Namespace) -> int:
             return 1
         if getattr(args, "quality_checks", False):
             return _verify_with_audit(args, manager, check.to_dict(), check.valid)
+        if getattr(args, "audit_output", None):
+            print(
+                "Note: --audit-output only applies with --quality-checks; no audit was written.",
+                file=sys.stderr,
+            )
         if args.format == "json":
             print(json.dumps(check.to_dict(), indent=2))
             return 0 if check.valid else 1
@@ -1694,6 +1878,8 @@ def _handle_runs(args: argparse.Namespace) -> int:
 
         if args.format == "json":
             print(ReportGenerator.to_json(comparison))
+        elif args.format == "csv":
+            sys.stdout.write(ReportGenerator.to_csv(comparison).replace("\r\n", "\n"))
         else:
             print(ReportGenerator.comparison_to_markdown(comparison))
         return 0
@@ -1771,6 +1957,11 @@ def _handle_group_action(args: argparse.Namespace, manager: ExperimentManager) -
         result = manager.verify_group(group_id)
         if getattr(args, "quality_checks", False):
             return _verify_with_audit(args, manager, result, result["valid"], group=True)
+        if getattr(args, "audit_output", None):
+            print(
+                "Note: --audit-output only applies with --quality-checks; no audit was written.",
+                file=sys.stderr,
+            )
         if args.format == "json":
             print(json.dumps(result, indent=2))
             return 0 if result["valid"] else 1
@@ -1820,9 +2011,14 @@ def _verify_with_audit(args: argparse.Namespace, manager: ExperimentManager, che
         print(f"Integrity [{args.run_id}]: {'VALID' if valid else 'INVALID'}")
         _print_audit_summary(payload, args.run_id)
     if args.audit_output:
+        audit_format = _format_from_output_extension(
+            args.audit_output, ("json", "markdown", "csv"), default="json",
+        )
         out = validate_safe_output_path(args.audit_output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_audit(payload, "json"), encoding="utf-8")
+        out.write_text(render_audit(payload, audit_format), encoding="utf-8")
+        stream = sys.stderr if args.format == "json" else sys.stdout
+        print(f"Audit report ({audit_format}) written to: {out}", file=stream)
     return 0 if valid and report.exit_code == 0 else 1
 
 
@@ -1916,12 +2112,15 @@ def _handle_analyze(args: argparse.Namespace) -> int:
         }
 
     payload = redact_sensitive_data(payload)
-    if args.format == "html":
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("json", "markdown", "csv", "html"), default="json",
+    )
+    if output_format == "html":
         from openbench.html_report import render_html
 
         text = render_html(payload)
     else:
-        text = render_analysis(payload, args.format)
+        text = render_analysis(payload, output_format)
     if args.output:
         out = validate_safe_output_path(args.output)
         for parent in out.resolve().parents:
@@ -1930,7 +2129,7 @@ def _handle_analyze(args: argparse.Namespace) -> int:
                 return 2
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
-        print(f"Analysis ({payload.get('analysis')}, {args.format}) written to: {out}")
+        print(f"Analysis ({payload.get('analysis')}, {output_format}) written to: {out}")
         if payload.get("analysis_mode") == "exploratory":
             print(f"Warning: {payload.get('banner')}", file=sys.stderr)
     else:
@@ -2064,12 +2263,15 @@ def _handle_preferences(args: argparse.Namespace) -> int:
     analysis["provenance"]["inputs"] += [
         {"annotation_file": str(a), "sha256": compute_file_sha256(a)} for a in args.annotations
     ] + [{"key_file": str(k), "sha256": compute_file_sha256(k)} for k in args.key]
-    text = render_preferences(analysis, args.format)
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("json", "markdown", "csv"), default="json",
+    )
+    text = render_preferences(analysis, output_format)
     if args.output:
         out = validate_safe_output_path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8")
-        print(f"Preference analysis ({args.format}) written to: {out}")
+        print(f"Preference analysis ({output_format}) written to: {out}")
     else:
         print(text)
     return 0
@@ -2145,14 +2347,23 @@ def _write_or_print(text: str, output: str | None, label: str) -> None:
         print(text, end="" if text.endswith("\n") else "\n")
 
 
-_OUTPUT_EXTENSION_FORMATS = {".html": "html", ".htm": "html", ".json": "json", ".csv": "csv"}
+_OUTPUT_EXTENSION_FORMATS = {
+    ".html": "html",
+    ".htm": "html",
+    ".json": "json",
+    ".csv": "csv",
+    ".md": "markdown",
+    ".markdown": "markdown",
+}
 
 
-def _format_from_output_extension(output: str | None, supported: tuple[str, ...]) -> str:
-    """Pick a report format from the --output extension; markdown if unknown or unsupported."""
+def _format_from_output_extension(
+    output: str | None, supported: tuple[str, ...], *, default: str = "markdown",
+) -> str:
+    """Pick a supported report format from the --output extension or use the default."""
     suffix = Path(output).suffix.lower() if output else ""
     chosen = _OUTPUT_EXTENSION_FORMATS.get(suffix)
-    return chosen if chosen in supported else "markdown"
+    return chosen if chosen in supported else default
 
 
 def _load_arms(args: argparse.Namespace) -> list[Any]:
@@ -2353,7 +2564,11 @@ def _handle_judge(args: argparse.Namespace) -> int:
             human, automatic, categories={t["record_id"]: t["category"] for t in result["tasks"]},
             automatic_name=f"judge:{args.judge_model}", analysis_seed=args.seed, resamples=args.resamples,
         )
-    _write_or_print(render_judge(redact_sensitive_data(result), args.format), args.output, f"Judge report ({args.format})")
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("markdown", "json", "csv"),
+    )
+    text = render_judge(redact_sensitive_data(result), output_format)
+    _write_or_print(text, args.output, f"Judge report ({output_format})")
     for w in result["warnings"]:
         print(f"Warning [{w['code']}]: {w['message']}", file=sys.stderr)
     return 0
@@ -2396,7 +2611,11 @@ def _handle_audit_contamination(args: argparse.Namespace) -> int:
 
     dataset = DatasetLoader.load(args.dataset_path)
     payload = audit_contamination(dataset, args.corpus, ngram=args.ngram, threshold=args.threshold, min_words=args.min_words)
-    _write_or_print(render_contamination(payload, args.format), args.output, f"Contamination audit ({args.format})")
+    output_format = args.format or _format_from_output_extension(
+        args.output, ("markdown", "json", "csv"),
+    )
+    text = render_contamination(payload, output_format)
+    _write_or_print(text, args.output, f"Contamination audit ({output_format})")
     s = payload["summary"]
     print(f"{s['records_flagged']} of {len(payload['records'])} record(s) flagged (overlap >= {args.threshold}). "
           "A low overlap does not prove the dataset is clean.", file=sys.stderr)
@@ -2497,6 +2716,22 @@ def _handle_plugins(args: argparse.Namespace) -> int:
     return 0
 
 
+def _format_cache_stats_text(stats: dict[str, Any]) -> str:
+    """A short readable summary of `ResponseCache.stats()`: one line per provider and model."""
+    lines = [
+        f"Cache: {stats['cache_dir']}",
+        f"Entries: {stats['stored_entries']} ({stats['file_size_bytes']} bytes on disk)",
+        f"Oldest entry: {stats['oldest_cached_at'] or 'unknown'}",
+        f"Newest entry: {stats['newest_cached_at'] or 'unknown'}",
+    ]
+    if stats["unknown_age_entries"]:
+        lines.append(f"Entries with an unreadable cached_at: {stats['unknown_age_entries']}")
+    lines.append("By provider and model:")
+    lines += [f"  {row['provider']} / {row['model']}: {row['entries']}" for row in stats["by_model"]] or ["  (none)"]
+    lines.append(f"This session: {stats['session_hits']} hit(s), {stats['session_misses']} miss(es)")
+    return "\n".join(lines)
+
+
 def _handle_cache(args: argparse.Namespace) -> int:
     """Execute `openbench cache clear|prune|stats`."""
     if not args.cache_action:
@@ -2509,20 +2744,55 @@ def _handle_cache(args: argparse.Namespace) -> int:
         print(f"Cleared {cleared} cached response(s) from {cache.cache_dir}")
         return 0
     if args.cache_action == "prune":
+        if args.older_than is None and args.provider is None and args.model is None:
+            print(
+                "Error: Specify at least one filter: --older-than, --provider, or --model.",
+                file=sys.stderr,
+            )
+            return 2
         try:
-            result = cache.prune(args.older_than, dry_run=args.dry_run)
+            result = cache.prune(
+                args.older_than,
+                dry_run=args.dry_run,
+                provider=args.provider,
+                model=args.model,
+            )
         except OpenBenchError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         verb = "Would remove" if result.dry_run else "Removed"
-        print(f"{verb} {result.removed} cached response(s) older than {args.older_than} day(s) from {cache.cache_dir}")
-        print(f"Kept {result.kept} newer entr{'y' if result.kept == 1 else 'ies'}.")
+        provider_name = args.provider.strip() if args.provider is not None else None
+        model_name = args.model.strip() if args.model is not None else None
+        filter_parts: list[str] = []
+        if provider_name is not None and model_name is not None:
+            filter_parts.append(f"for provider {provider_name} and model {model_name}")
+        elif provider_name is not None:
+            filter_parts.append(f"for provider {provider_name}")
+        elif model_name is not None:
+            filter_parts.append(f"for model {model_name}")
+        if args.older_than is not None:
+            filter_parts.append(f"older than {args.older_than} day(s)")
+        filter_desc = " ".join(filter_parts)
+        print(f"{verb} {result.removed} cached response(s) {filter_desc} from {cache.cache_dir}")
+        kept_unit = "entry" if result.kept == 1 else "entries"
+        if provider_name is None and model_name is None:
+            print(f"Kept {result.kept} newer {kept_unit}.")
+        else:
+            print(f"Kept {result.kept} remaining {kept_unit}.")
         if result.unknown_age:
             unit = "entry" if result.unknown_age == 1 else "entries"
             print(f"Kept {result.unknown_age} {unit} with a missing or unreadable cached_at.")
         return 0
     if args.cache_action == "stats":
-        print(json.dumps(cache.stats(), indent=2))
+        try:
+            stats = cache.stats()
+        except OpenBenchError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if args.format == "text":
+            print(_format_cache_stats_text(stats))
+        else:
+            print(json.dumps(stats, indent=2))
         return 0
     return 2
 
@@ -2564,10 +2834,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 2
 
+    if (
+        args.command == "cache"
+        and args.cache_action == "prune"
+        and args.older_than is None
+        and args.provider is None
+        and args.model is None
+    ):
+        parser.error(
+            "openbench cache prune requires at least one filter: "
+            "--older-than, --provider, or --model."
+        )
+
     try:
         if args.command == "validate-dataset":
             if getattr(args, "quality_checks", False):
                 return _handle_dataset_audit(args)
+            if args.output is not None or args.format is not None:
+                print(
+                    "Note: --output and --format only apply with --quality-checks. "
+                    "No report was written.",
+                    file=sys.stderr,
+                )
             return _handle_validate_dataset(args.dataset_path)
         if args.command == "evaluate":
             return _handle_evaluate(args)

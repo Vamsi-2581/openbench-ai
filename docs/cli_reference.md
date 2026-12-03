@@ -11,8 +11,8 @@ Validate a JSONL dataset file or directory of JSONL files.
 | :--- | :---: | :--- | :--- | :--- |
 | `dataset_path` | yes |  |  | Path to a JSONL dataset file or directory. |
 | `--quality-checks` |  |  |  | *(v0.4.0)* also run the read-only dataset quality audit (exit 1 only for error findings). |
-| `--output` |  |  |  | *(v0.4.0)* write the audit report to this file. |
-| `--format` |  | `json` | `json`, `markdown`, `csv` | *(v0.4.0)* audit report format. |
+| `--output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report to this file. |
+| `--format` |  |  | `json`, `markdown`, `csv` | *(v0.4.0)* with --quality-checks, override the format inferred from --output (.md or .markdown for Markdown, .csv for CSV, otherwise JSON). |
 | `--near-duplicate-threshold` |  | `0.85` |  | *(v0.4.0)* DQ003 Jaccard threshold. |
 | `--metrics` |  |  |  | *(v0.4.0)* metric names to check (DQ008). |
 | `--near-duplicate-method` |  | `lexical` | `lexical`, `semantic` | v0.5.0: 'semantic' adds an embedding pass that finds paraphrases (needs the 'semantic' extra). |
@@ -80,7 +80,7 @@ Display detailed statistics for a dataset file or directory.
 | `dataset_path` | yes |  |  |  |
 | `--category` |  |  |  |  |
 | `--difficulty` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json` |  |
+| `--format` |  | `text` | `text`, `json`, `markdown` |  |
 
 ## `openbench history`
 
@@ -102,6 +102,17 @@ List or inspect local historical evaluation runs.
 | `evaluation_id` | yes |  |  |  |
 | `--store` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json` |  |
+
+## `openbench history compare`
+
+Show score changes between two recorded evaluations.
+
+| Argument | Required | Default | Choices | Help |
+| :--- | :---: | :--- | :--- | :--- |
+| `baseline_id` | yes |  |  |  |
+| `latest_id` | yes |  |  |  |
+| `--store` |  |  |  |  |
+| `--format` |  | `text` | `text`, `json`, `markdown` |  |
 
 ## `openbench export`
 
@@ -154,6 +165,8 @@ List stored experiment runs.
 | `--experiments-dir` |  |  |  |  |
 | `--status` |  |  |  |  |
 | `--provider` |  |  |  |  |
+| `--model` |  |  |  |  |
+| `--dataset` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json`, `csv`, `markdown` |  |
 | `--group` |  |  |  | *(v0.4.0)* list only the runs of this repeat group. |
 | `--wide` |  |  |  | v0.5.0: print the full one-line-per-run format (all scores, origin, dataset). |
@@ -178,7 +191,7 @@ Verify cryptographic SHA-256 artifact checksums and provenance of a run.
 | `--experiments-dir` |  |  |  |  |
 | `--format` |  | `text` | `text`, `json` |  |
 | `--quality-checks` |  |  |  | *(v0.4.0)* also run the experiment quality audit (EQ checks). |
-| `--audit-output` |  |  |  | *(v0.4.0)* write the audit report (JSON) here. |
+| `--audit-output` |  |  |  | *(v0.4.0)* with --quality-checks, write the audit report here (.md, .csv, or .json). |
 
 ## `openbench runs resume`
 
@@ -199,7 +212,7 @@ Compare two or more experiment runs by their RUN_IDs.
 | `run_ids` | yes |  |  | Two or more experiment run IDs. |
 | `--experiments-dir` |  |  |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `text` | `text`, `json`, `markdown` |  |
+| `--format` |  | `text` | `text`, `json`, `markdown`, `csv` |  |
 
 ## `openbench rank`
 
@@ -266,7 +279,7 @@ v0.5.0: pairwise LLM-as-judge with order swapping and bias checks.
 | `--seed` |  | `0` |  |  |
 | `--resamples` |  | `10000` |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv` |  |
+| `--format` |  |  | `json`, `markdown`, `csv` | Judge report format. Defaults to Markdown unless --output ends in .json or .csv. |
 
 ## `openbench import-dataset`
 
@@ -299,7 +312,7 @@ v0.5.0: read-only check of word n-gram overlap between a dataset and a reference
 | `--threshold` |  | `0.5` |  |  |
 | `--min-words` |  | `8` |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `markdown` | `json`, `markdown`, `csv` |  |
+| `--format` |  |  | `json`, `markdown`, `csv` | Audit report format. Defaults to Markdown unless --output ends in .json or .csv. |
 
 ## `openbench dataset-card`
 
@@ -385,21 +398,24 @@ Clear all cached responses.
 
 ## `openbench cache prune`
 
-Remove cached responses older than a number of days.
+Remove cached responses matching an age, provider, and/or model filter.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
-| `--older-than` | yes |  |  | Remove entries cached more than DAYS days ago (a positive integer). |
+| `--older-than` |  |  |  | Remove entries cached more than DAYS days ago (a positive integer). |
+| `--provider` |  |  |  | Remove entries belonging to provider NAME. |
+| `--model` |  |  |  | Remove entries belonging to model NAME. |
 | `--dry-run` |  |  |  | Only report what would be removed. |
 | `--cache-dir` |  |  |  |  |
 
 ## `openbench cache stats`
 
-Show cache entry count and location.
+Show what is in the cache: entries per provider and model, and how old they are.
 
 | Argument | Required | Default | Choices | Help |
 | :--- | :---: | :--- | :--- | :--- |
 | `--cache-dir` |  |  |  |  |
+| `--format` |  | `json` | `json`, `text` | Output format (default: json). |
 
 ## `openbench analyze` *(v0.4.0)*
 
@@ -428,7 +444,7 @@ v0.4.0: statistically compare stored runs, repeat groups or evaluation files (no
 | `--exploratory` |  |  |  | Descriptive-only comparison of incompatible inputs. |
 | `--exploratory-reason` |  |  |  |  |
 | `--output` |  |  |  |  |
-| `--format` |  | `json` | `json`, `markdown`, `csv`, `html` | Report format; v0.5.0 adds 'html' (one self-contained file). |
+| `--format` |  |  | `json`, `markdown`, `csv`, `html` | Report format. If omitted, infer it from --output (.html, .htm, .md, .markdown, .csv, or .json). Other extensions and stdout default to JSON. |
 
 ## `openbench preferences`
 
@@ -479,4 +495,4 @@ Analyse validated annotations (win rates, agreement, optional Elo).
 | `--experiments-dir` |  |  |  | v0.5.0: where the key's runs are stored. |
 | `--metric-results` |  |  |  | v0.5.0: evaluation files for models A and B when the key was built from --results. |
 | `--output` |  |  |  |  |
-| `--format` |  | `json` | `json`, `markdown`, `csv` |  |
+| `--format` |  |  | `json`, `markdown`, `csv` | Report format. If omitted, infer it from --output (.md, .markdown, .csv, or .json). Stdout and filenames without a recognized extension default to JSON. |
